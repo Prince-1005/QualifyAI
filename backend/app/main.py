@@ -54,6 +54,15 @@ def create_app() -> FastAPI:
     app.include_router(history.router, prefix="/api")
     app.include_router(telegram.router, prefix="/api")
 
+    @app.get("/")
+    async def root():
+        return {
+            "status": "ok",
+            "app": settings.APP_NAME,
+            "health": "/health",
+            "docs": "/docs",
+        }
+
     @app.get("/health")
     async def health():
         return {"status": "ok", "app": settings.APP_NAME}

@@ -21,12 +21,13 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 def _set_auth_cookies(response: Response, access: str, refresh: str) -> None:
     settings = get_settings()
+    samesite = settings.COOKIE_SAMESITE.lower()
     response.set_cookie(
         key="access_token",
         value=access,
         httponly=True,
         secure=settings.COOKIE_SECURE,
-        samesite="lax",
+        samesite=samesite,
         max_age=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
     )
     response.set_cookie(
@@ -34,7 +35,7 @@ def _set_auth_cookies(response: Response, access: str, refresh: str) -> None:
         value=refresh,
         httponly=True,
         secure=settings.COOKIE_SECURE,
-        samesite="lax",
+        samesite=samesite,
         max_age=settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400,
     )
 
@@ -109,8 +110,18 @@ async def refresh_tokens(request: Request, response: Response):
 
 @router.post("/logout")
 async def logout(response: Response):
-    response.delete_cookie("access_token")
-    response.delete_cookie("refresh_token")
+    settings = get_settings()
+    samesite = settings.COOKIE_SAMESITE.lower()
+    response.delete_cookie(
+        "access_token",
+        secure=settings.COOKIE_SECURE,
+        samesite=samesite,
+    )
+    response.delete_cookie(
+        "refresh_token",
+        secure=settings.COOKIE_SECURE,
+        samesite=samesite,
+    )
     return {"status": "logged_out"}
 
 

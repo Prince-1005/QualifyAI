@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
     COOKIE_SECURE: bool = False
+    COOKIE_SAMESITE: str = "lax"
 
     # LLMs
     GOOGLE_API_KEY: str = ""
