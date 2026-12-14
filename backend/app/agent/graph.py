@@ -1,0 +1,278 @@
+from typing import TypedDict
+
+from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_groq import ChatGroq
+from langgraph.graph import END, START, StateGraph
+
+from app.agent.tools import (
+    SearchSnippet,
+    scrape_urls_markdown,
+    search_company_web,
+    select_candidate_urls,
+)
+from app.core.config import get_settings
+from app.db.models import CompanyBrief
+from app.guardrails.validators import normalize_domain_key, verify_citations
+
+
+class ResearchState(TypedDict):
+    company_input: str
+    snippets: list[SearchSnippet]
+    collected_urls: set[str]
+    brief: CompanyBrief | None
+    violations: list[str]
+    retries: int
+
+
+SYSTEM_PROMPT = """You are an Autonomous Company Research & Qualification Analyst.
+Your job is to extract a strictly grounded CompanyBrief from the provided web search snippets and scraped official pages.
+
+STRICT RULES (Hallucination & Citation Guard):
+1. ONLY use facts present in the provided sources. NEVER invent people, emails, revenue, employee counts, or URLs.
+2. Every `source_url` MUST be copied verbatim from the provided `[URL: ...]` tags.
+3. Set `confidence`:
+   - "Verified": directly stated on an official company page, press release, or authoritative news article.
+   - "Inferred": reasonably deduced from available evidence.
+   - "Not found": information is missing from the sources (set value to "Not found" and source_url to "").
+4. For `classification`: you MUST clearly determine whether the company is `B2B`, `B2C`, `Both`, or `Not found`.
+   - Provide a crisp 1-2 sentence `rationale` explicitly explaining *why* it is B2B, B2C, or Both.
+   - Provide at least 2 concrete `evidence` items (when available in sources) covering pricing model (e.g., per-seat/enterprise contracts vs. consumer subscriptions), product/solutions pages, target customer segments, or named client types, each with its exact `source_url` and `confidence`.
+5. For `meeting_prep`: write 3 tailored discovery questions and 2 likely sales objections with suggested responses grounded in their business model.
+"""
+
+
+def _get_langfuse_callbacks() -> list:
+    settings = get_settings()
+    if not (settings.LANGFUSE_PUBLIC_KEY and settings.LANGFUSE_SECRET_KEY):
+        return []
+    try:
+        from langfuse.callback import CallbackHandler
+
+        handler = CallbackHandler(
+            public_key=settings.LANGFUSE_PUBLIC_KEY,
+            secret_key=settings.LANGFUSE_SECRET_KEY,
+            host=settings.LANGFUSE_HOST,
+        )
+        return [handler]
+    except Exception:
+        return []
+
+
+def _build_structured_llm():
+    settings = get_settings()
+    if settings.GOOGLE_API_KEY:
+        primary = ChatGoogleGenerativeAI(
+            model=settings.GEMINI_MODEL,
+            google_api_key=settings.GOOGLE_API_KEY,
+            temperature=0.1,
+        ).with_structured_output(CompanyBrief)
+
+        if settings.GROQ_API_KEY:
+            fallback = ChatGroq(
+                model=settings.GROQ_MODEL,
+                api_key=settings.GROQ_API_KEY,
+                temperature=0.1,
+            ).with_structured_output(CompanyBrief)
+            return primary.with_fallbacks([fallback])
+        return primary
+
+    if settings.GROQ_API_KEY:
+        return ChatGroq(
+            model=settings.GROQ_MODEL,
+            api_key=settings.GROQ_API_KEY,
+            temperature=0.1,
+        ).with_structured_output(CompanyBrief)
+
+    raise RuntimeError(
+        "No LLM API key configured. Set GOOGLE_API_KEY or GROQ_API_KEY in .env."
+    )
+
+
+async def search_node(state: ResearchState) -> dict:
+    snippets = await search_company_web(state["company_input"])
+    urls = {s.url for s in snippets if s.url}
+    return {"snippets": snippets, "collected_urls": urls}
+
+
+async def scrape_node(state: ResearchState) -> dict:
+    candidate_urls = select_candidate_urls(state["snippets"], max_urls=4)
+    scraped = await scrape_urls_markdown(candidate_urls)
+    all_snippets = list(state["snippets"]) + scraped
+    urls = set(state["collected_urls"]) | {s.url for s in scraped if s.url}
+    return {"snippets": all_snippets, "collected_urls": urls}
+
+
+async def extract_node(state: ResearchState) -> dict:
+    llm = _build_structured_llm()
+
+    context_blocks = []
+    for idx, s in enumerate(state["snippets"], start=1):
+        context_blocks.append(
+            f"--- SOURCE {idx} ({s.source_type}) ---\n"
+            f"Title: {s.title}\n"
+            f"[URL: {s.url}]\n"
+            f"{s.content}\n"
+        )
+
+    retry_note = ""
+    if state.get("violations"):
+        retry_note = (
+            "\nPREVIOUS AUDIT VIOLATIONS (FIX THESE):\n"
+            + "\n".join(state["violations"])
+            + "\nOnly cite exact [URL: ...] values from the sources above.\n"
+        )
+
+    user_msg = (
+        f"Target Company: {state['company_input']}\n"
+        f"{retry_note}\n"
+        f"SOURCES:\n{''.join(context_blocks)}"
+    )
+
+    brief: CompanyBrief = await llm.ainvoke(
+        [SystemMessage(content=SYSTEM_PROMPT), HumanMessage(content=user_msg)]
+    )
+    if not brief.normalized_domain:
+        brief.normalized_domain = normalize_domain_key(state["company_input"])
+    return {"brief": brief, "retries": state.get("retries", 0) + 1}
+
+
+async def verify_node(state: ResearchState) -> dict:
+    brief = state["brief"]
+    if brief is None:
+        return {"violations": ["Empty brief"]}
+    audited_brief, violations = verify_citations(brief, state["collected_urls"])
+    return {"brief": audited_brief, "violations": violations}
+
+
+def _should_retry(state: ResearchState) -> str:
+    if state.get("violations") and state.get("retries", 0) < 2:
+        return "extract"
+    return END
+
+
+def build_research_graph():
+    builder = StateGraph(ResearchState)
+    builder.add_node("search", search_node)
+    builder.add_node("scrape", scrape_node)
+    builder.add_node("extract", extract_node)
+    builder.add_node("verify", verify_node)
+
+    builder.add_edge(START, "search")
+    builder.add_edge("search", "scrape")
+    builder.add_edge("scrape", "extract")
+    builder.add_edge("extract", "verify")
+    builder.add_conditional_edges("verify", _should_retry, {"extract": "extract", END: END})
+    return builder.compile()
+
+
+research_graph = build_research_graph()
+
+
+async def run_company_research(company: str) -> tuple[CompanyBrief, set[str]]:
+    callbacks = _get_langfuse_callbacks()
+    config = {"callbacks": callbacks} if callbacks else {}
+    initial_state: ResearchState = {
+        "company_input": company,
+        "snippets": [],
+        "collected_urls": set(),
+        "brief": None,
+        "violations": [],
+        "retries": 0,
+    }
+    final_state = await research_graph.ainvoke(initial_state, config=config)
+    brief = final_state["brief"]
+    if brief is None:
+        raise RuntimeError(f"Failed to generate brief for {company}")
+    return brief, final_state["collected_urls"]
+
+
+async def stream_company_research(company: str):
+    """Stream real-time node progress events from the LangGraph pipeline."""
+    callbacks = _get_langfuse_callbacks()
+    config = {"callbacks": callbacks} if callbacks else {}
+    initial_state: ResearchState = {
+        "company_input": company,
+        "snippets": [],
+        "collected_urls": set(),
+        "brief": None,
+        "violations": [],
+        "retries": 0,
+    }
+
+    yield {
+        "step": "search",
+        "status": "running",
+        "message": f"Searching live web & Google News RSS for {company}...",
+    }
+
+    final_brief: CompanyBrief | None = None
+    collected_urls: set[str] = set()
+    latest_violations: list[str] = []
+
+    async for event in research_graph.astream(
+        initial_state, config=config, stream_mode="updates"
+    ):
+        for node_name, update in event.items():
+            if node_name == "search":
+                count = len(update.get("snippets", []))
+                collected_urls |= set(update.get("collected_urls", set()))
+                yield {
+                    "step": "search",
+                    "status": "done",
+                    "message": f"Collected {count} search & news results.",
+                }
+                yield {
+                    "step": "scrape",
+                    "status": "running",
+                    "message": "Scraping official website pages (SSRF-guarded)...",
+                }
+            elif node_name == "scrape":
+                scraped_total = len(update.get("collected_urls", set()))
+                collected_urls |= set(update.get("collected_urls", set()))
+                yield {
+                    "step": "scrape",
+                    "status": "done",
+                    "message": f"Ready with {scraped_total} unique source URLs.",
+                }
+                yield {
+                    "step": "extract",
+                    "status": "running",
+                    "message": "Analyzing B2B/B2C model, profile, competitors & meeting prep...",
+                }
+            elif node_name == "extract":
+                final_brief = update.get("brief")
+                yield {
+                    "step": "extract",
+                    "status": "done",
+                    "message": "Structured qualification brief generated.",
+                }
+                yield {
+                    "step": "verify",
+                    "status": "running",
+                    "message": "Running citation & hallucination guardrails...",
+                }
+            elif node_name == "verify":
+                final_brief = update.get("brief", final_brief)
+                latest_violations = update.get("violations", [])
+                if latest_violations:
+                    yield {
+                        "step": "verify",
+                        "status": "done",
+                        "message": f"Guardrail flagged {len(latest_violations)} unverified claim(s).",
+                    }
+                else:
+                    yield {
+                        "step": "verify",
+                        "status": "done",
+                        "message": "All citations verified against retrieved sources.",
+                    }
+
+    if final_brief is None:
+        raise RuntimeError(f"Failed to generate brief for {company}")
+    yield {
+        "step": "_result",
+        "status": "done",
+        "brief": final_brief,
+        "collected_urls": collected_urls,
+    }
