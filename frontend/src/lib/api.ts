@@ -61,8 +61,14 @@ export interface UserPublic {
   telegram_chat_id?: string | null;
 }
 
-export const API_BASE =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
+function normalizeApiBase(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, "");
+  return trimmed.endsWith("/api") ? trimmed : `${trimmed}/api`;
+}
+
+export const API_BASE = normalizeApiBase(
+  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api"
+);
 
 export async function apiFetch<T>(
   path: string,
