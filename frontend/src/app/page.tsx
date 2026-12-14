@@ -286,7 +286,7 @@ export default function ResearchPage() {
             ) : (
               <Search className="h-4 w-4" />
             )}
-            {loading ? "Running Pipeline..." : "Run Qualification"}
+            {loading ? "Running Pipeline..." : "Run research"}
           </ActionButton>
         </form>
 
@@ -339,7 +339,7 @@ export default function ResearchPage() {
             ) : (
               <Upload className="h-4 w-4" />
             )}
-            {loading ? "Processing Batch..." : "Run Batch CSV"}
+            {loading ? "Processing Batch..." : "Upload CSV"}
           </ActionButton>
         </form>
       </section>

@@ -51,7 +51,7 @@ export default function HistoryPage() {
         setSelected(next[0] || null);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to delete record");
+      setError(err instanceof Error ? err.message : "Failed to delete report");
     } finally {
       setDeletingId(null);
     }
@@ -69,11 +69,19 @@ export default function HistoryPage() {
       }
     })();
 
+    const category = item.brief.classification.category;
+    const state =
+      category === "Not found"
+        ? "not_found"
+        : item.brief.citation_audit_passed
+        ? "complete"
+        : "warning";
+
     return {
       id: item.id,
       meta: dt,
-      state: item.brief.citation_audit_passed ? "complete" : "warning",
-      badgeText: item.brief.classification.category,
+      state,
+      badgeText: category === "Both" ? "B2B+B2C" : category,
       title: item.company_name,
       detail: `${item.domain} · ${item.channel}${
         item.is_cached_hit ? " · cached" : ""
@@ -85,7 +93,7 @@ export default function HistoryPage() {
           variant="destructive"
           size="sm"
           disabled={deletingId === item.id}
-          aria-label={`Delete ${item.company_name} from history`}
+          aria-label={`Delete report for ${item.company_name}`}
           onClick={() => handleDelete(item)}
         >
           {deletingId === item.id ? (
@@ -93,7 +101,7 @@ export default function HistoryPage() {
           ) : (
             <Trash2 className="h-3.5 w-3.5" />
           )}
-          <span className="sr-only sm:not-sr-only">Delete</span>
+          Delete report
         </ActionButton>
       ),
     };
@@ -109,14 +117,14 @@ export default function HistoryPage() {
       <section className="flex flex-wrap items-end justify-between gap-4 border-b-2 border-[var(--ink)] pb-5">
         <div>
           <p className="font-mono text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--ink-muted)]">
-            02 // Saved Records Ledger
+            02 // Evidence Archive Index
           </p>
           <h1 className="mt-1 font-display text-4xl font-bold tracking-tight text-[var(--ink)]">
             Research History
           </h1>
         </div>
         <Link href="/" className={buttonClasses("primary", "sm")}>
-          New Lookup
+          Run research
         </Link>
       </section>
 
@@ -132,40 +140,53 @@ export default function HistoryPage() {
           className="flex items-center gap-3 border-2 border-[var(--ink)] bg-[var(--paper-raised)] px-4 py-6 font-mono text-xs uppercase tracking-[0.06em] text-[var(--ink-muted)]"
         >
           <Loader2 className="h-4 w-4 ledger-spin text-[var(--ink)]" />
-          Loading saved history from MongoDB...
+          Loading saved reports from MongoDB...
         </div>
       ) : items.length === 0 ? (
         <div className="border-2 border-dashed border-[var(--ink)] bg-[var(--paper-raised)] p-8 text-center space-y-3">
           <p className="font-display text-xl font-bold text-[var(--ink)]">
-            No saved briefs yet
+            No saved reports yet
           </p>
           <p className="text-sm text-[var(--ink-muted)]">
-            Run a single company lookup or CSV batch on the Research page to save
-            your first dossier.
+            Run a single-company lookup or CSV batch on the Research page to
+            archive your first bulletin.
           </p>
           <div className="pt-2">
             <Link href="/" className={buttonClasses("primary", "md")}>
-              Go to Research
+              Run research
             </Link>
           </div>
         </div>
       ) : (
-        <div className="space-y-8">
-          <section className="space-y-2">
-            <p className="font-mono text-[11px] font-bold uppercase tracking-[0.08em] text-[var(--ink-muted)]">
-              Select a record ({items.length})
-            </p>
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[20.5rem_1fr] lg:items-start">
+          {/* Side Report Index Rail */}
+          <aside
+            aria-label="Report index"
+            className="space-y-2 lg:sticky lg:top-20"
+          >
+            <div className="flex items-center justify-between">
+              <p className="font-mono text-[11px] font-bold uppercase tracking-[0.08em] text-[var(--ink-muted)]">
+                Report index ({items.length})
+              </p>
+            </div>
             <EventLedger
               items={ledgerItems}
-              ariaLabel="Saved company research records"
+              ariaLabel="Saved company research reports"
+              compact
+              spine
             />
-          </section>
+          </aside>
 
-          {selected && (
-            <section aria-label="Selected brief dossier">
+          {/* Selected Intelligence Bulletin */}
+          <section aria-label="Selected company bulletin" className="min-w-0">
+            {selected ? (
               <BriefCard record={selected} />
-            </section>
-          )}
+            ) : (
+              <div className="border-2 border-dashed border-[var(--ink)] bg-[var(--paper-raised)] p-6 font-mono text-xs text-[var(--ink-muted)]">
+                Select a report from the index to inspect its evidence bulletin.
+              </div>
+            )}
+          </section>
         </div>
       )}
     </motion.div>
