@@ -170,20 +170,17 @@ export function EventLedger({
             )}
           </div>
         ) : (
-          <div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-[4rem_6.25rem_1fr] sm:items-start sm:gap-3">
+          <div className="grid w-full grid-cols-[3.25rem_auto_1fr] items-start gap-x-3 gap-y-1 sm:grid-cols-[4rem_6.5rem_1fr]">
             {/* [timestamp / sequence] */}
-            <div className="flex items-center justify-between gap-2 sm:block sm:pt-0.5">
-              <span className="font-mono text-xs font-semibold tabular-nums text-[var(--ink-muted)]">
-                {item.meta}
-              </span>
-              {statePill("sm:hidden")}
-            </div>
+            <span className="pt-1 font-mono text-xs font-semibold tabular-nums text-[var(--ink-muted)]">
+              {item.meta}
+            </span>
 
-            {/* [state marker] desktop */}
-            <div className="hidden sm:flex sm:pt-0.5">{statePill("w-full justify-center")}</div>
+            {/* Single [state marker] in DOM — never duplicated */}
+            <div className="pt-0.5">{statePill("sm:w-full sm:justify-center")}</div>
 
-            {/* [event title] + stacked detail */}
-            <div className="min-w-0">
+            {/* [event title] + detail */}
+            <div className="col-span-3 min-w-0 sm:col-span-1">
               <p className={`text-sm font-semibold leading-snug ${cfg.textClass}`}>
                 {item.title}
               </p>

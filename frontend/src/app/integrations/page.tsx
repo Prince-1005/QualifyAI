@@ -98,7 +98,7 @@ export default function IntegrationsPage() {
       badgeText: isLinked ? "Linked" : linkResult ? "Waiting" : "Step 2",
       title: "Send the /link command to your Telegram bot",
       detail: isLinked
-        ? `Connected to Telegram chat ID ${user?.telegram_chat_id}.`
+        ? "Connected to your Telegram account."
         : linkResult
         ? `Message /link ${linkResult.telegram_link_code} within ${
             linkResult.expires_in_minutes ?? 10
@@ -144,10 +144,8 @@ export default function IntegrationsPage() {
 
       {isLinked && (
         <AlertBanner tone="success" title="Telegram Connected">
-          Your account is linked to Telegram chat ID{" "}
-          <code className="font-mono font-bold">{user?.telegram_chat_id}</code>.
-          Any <code>/research</code> or CSV lookup sent to your bot will sync to
-          your History.
+          Your account is linked to Telegram. Any <code>/research</code> or CSV
+          lookup sent to your bot will sync to your History.
         </AlertBanner>
       )}
 
