@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Menu, X } from "lucide-react";
 import { useState } from "react";
+import { useBackendWarmup } from "@/components/ui/BackendWarmupProvider";
 
 const NAV_ITEMS = [
   { href: "/", label: "Research", index: "01" },
@@ -15,6 +16,7 @@ const NAV_ITEMS = [
 export function ShellHeader() {
   const pathname = usePathname();
   const [menuOpen, setMenuOpen] = useState(false);
+  const { engineState, wakeElapsedSec } = useBackendWarmup();
 
   const isActive = (href: string) => {
     if (href === "/") return pathname === "/";
@@ -46,33 +48,68 @@ export function ShellHeader() {
           </span>
         </Link>
 
-        {/* Desktop Nav */}
-        <nav aria-label="Primary" className="hidden items-center gap-1 md:flex">
-          {NAV_ITEMS.map((item) => {
-            const active = isActive(item.href);
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                aria-current={active ? "page" : undefined}
-                className={`inline-flex items-center gap-1.5 border-2 px-3 py-1.5 font-mono text-xs font-bold uppercase tracking-[0.06em] transition-colors duration-150 ${
-                  active
-                    ? "border-[var(--ink)] bg-[var(--ink)] text-[var(--paper-raised)]"
-                    : "border-transparent text-[var(--ink)] hover:border-[var(--ink)] hover:bg-[var(--paper-sunk)]"
-                }`}
-              >
-                <span
-                  className={`text-[10px] ${
-                    active ? "text-[var(--signal)]" : "text-[var(--ink-muted)]"
+        {/* Desktop Nav + Live Engine Chip */}
+        <div className="hidden items-center gap-3 md:flex">
+          <nav aria-label="Primary" className="flex items-center gap-1">
+            {NAV_ITEMS.map((item) => {
+              const active = isActive(item.href);
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  aria-current={active ? "page" : undefined}
+                  className={`inline-flex items-center gap-1.5 border-2 px-3 py-1.5 font-mono text-xs font-bold uppercase tracking-[0.06em] transition-colors duration-150 ${
+                    active
+                      ? "border-[var(--ink)] bg-[var(--ink)] text-[var(--paper-raised)]"
+                      : "border-transparent text-[var(--ink)] hover:border-[var(--ink)] hover:bg-[var(--paper-sunk)]"
                   }`}
                 >
-                  {item.index}
-                </span>
-                {item.label}
-              </Link>
-            );
-          })}
-        </nav>
+                  <span
+                    className={`text-[10px] ${
+                      active ? "text-[var(--signal)]" : "text-[var(--ink-muted)]"
+                    }`}
+                  >
+                    {item.index}
+                  </span>
+                  {item.label}
+                </Link>
+              );
+            })}
+          </nav>
+
+          <span
+            role="status"
+            aria-live="polite"
+            title={
+              engineState === "online"
+                ? "Backend engine is awake and ready"
+                : "Waking free-tier cloud backend"
+            }
+            className={`inline-flex items-center gap-2 border-2 px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-[0.07em] ${
+              engineState === "online"
+                ? "border-[var(--verified-border)] bg-[var(--verified-bg)] text-[var(--verified-ink)]"
+                : engineState === "waking"
+                ? "border-[var(--ink)] bg-[var(--signal-tint)] text-[var(--ink)]"
+                : "border-[var(--ink)] bg-[var(--paper-sunk)] text-[var(--ink-muted)]"
+            }`}
+          >
+            <span
+              aria-hidden="true"
+              className={`h-2 w-2 ${
+                engineState === "online"
+                  ? "bg-[var(--verified-border)]"
+                  : engineState === "waking"
+                  ? "bg-[var(--signal)] ledger-pulse"
+                  : "bg-[var(--ink-muted)]"
+              }`}
+            />
+            {engineState === "online"
+              ? "Engine: Online"
+              : engineState === "waking"
+              ? `Waking ${wakeElapsedSec}s`
+              : "Connecting..."}
+          </span>
+        </div>
 
         {/* Mobile Menu Button */}
         <button

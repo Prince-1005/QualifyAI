@@ -13,8 +13,10 @@ import {
 } from "@/components/ResearchProgress";
 import { ActionButton } from "@/components/ui/ActionButton";
 import { AlertBanner } from "@/components/ui/AlertBanner";
+import { useBackendWarmup } from "@/components/ui/BackendWarmupProvider";
 
 export default function ResearchPage() {
+  const { engineState, ensureBackendAwake } = useBackendWarmup();
   const [company, setCompany] = useState("");
   const [forceRefresh, setForceRefresh] = useState(false);
   const [csvFile, setCsvFile] = useState<File | null>(null);
@@ -60,6 +62,19 @@ export default function ResearchPage() {
     setSteps(INITIAL_PIPELINE_STEPS.map((s) => ({ ...s })));
 
     try {
+      if (engineState === "online") {
+        updateStep("engine_wake", "done", "Cloud engine online.");
+      } else {
+        updateStep("engine_wake", "running");
+        const awake = await ensureBackendAwake();
+        if (!awake) {
+          throw new Error(
+            "Backend server did not respond in time. Please try again in a few seconds."
+          );
+        }
+        updateStep("engine_wake", "done", "Cloud engine online.");
+      }
+
       const res = await fetch(`${API_BASE}/research/stream`, {
         method: "POST",
         credentials: "include",
@@ -138,9 +153,15 @@ export default function ResearchPage() {
     setActiveCompany(`CSV Batch (${csvFile.name})`);
     setSteps([
       {
+        id: "engine_wake",
+        label: "Waking Cloud Engine",
+        status: engineState === "online" ? "done" : "running",
+        message: engineState === "online" ? "Cloud engine online." : undefined,
+      },
+      {
         id: "input_guard",
         label: "Validating CSV (max 5 unique companies)",
-        status: "running",
+        status: "pending",
       },
       {
         id: "extract",
@@ -151,6 +172,16 @@ export default function ResearchPage() {
     ]);
 
     try {
+      if (engineState !== "online") {
+        const awake = await ensureBackendAwake();
+        if (!awake) {
+          throw new Error(
+            "Backend server did not respond in time. Please try again in a few seconds."
+          );
+        }
+        updateStep("engine_wake", "done", "Cloud engine online.");
+      }
+
       const formData = new FormData();
       formData.append("file", csvFile);
       updateStep("input_guard", "done", "CSV uploaded.");

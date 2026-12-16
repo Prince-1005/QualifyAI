@@ -70,6 +70,25 @@ export const API_BASE = normalizeApiBase(
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api"
 );
 
+export const HEALTH_URL = `${API_BASE.replace(/\/api$/, "")}/health`;
+
+export async function pingHealth(timeoutMs = 6000): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(HEALTH_URL, {
+      method: "GET",
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    return res.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function apiFetch<T>(
   path: string,
   options: RequestInit = {}

@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { motion } from "motion/react";
 import {
   EventLedger,
@@ -17,6 +18,7 @@ export interface PipelineStep {
 }
 
 export const INITIAL_PIPELINE_STEPS: PipelineStep[] = [
+  { id: "engine_wake", label: "Waking Cloud Engine", status: "pending" },
   { id: "input_guard", label: "Input & Safety Guardrail", status: "pending" },
   { id: "cache", label: "MongoDB 48h Cache Check", status: "pending" },
   { id: "search", label: "Live Web & News Search", status: "pending" },
@@ -24,6 +26,12 @@ export const INITIAL_PIPELINE_STEPS: PipelineStep[] = [
   { id: "extract", label: "B2B/B2C Analysis & Synthesis", status: "pending" },
   { id: "verify", label: "Citation & Hallucination Guard", status: "pending" },
   { id: "save", label: "Saving to MongoDB History", status: "pending" },
+];
+
+const COLD_START_NOTES = [
+  "Cold-starting free cloud worker (~30–50s) — subsequent lookups will run immediately.",
+  "Every extracted claim is audited against retrieved source URLs before display.",
+  "Tip: You can upload a 5-company CSV or trigger lookups from Telegram on /integrations.",
 ];
 
 function mapStepToLedgerState(status: StepStatus): LedgerState {
@@ -38,6 +46,29 @@ export function ResearchProgress({
   steps: PipelineStep[];
   activeCompany: string;
 }) {
+  const isWaking = steps.some(
+    (s) => s.id === "engine_wake" && s.status === "running"
+  );
+  const [wakeSec, setWakeSec] = useState(0);
+  const [noteIdx, setNoteIdx] = useState(0);
+
+  useEffect(() => {
+    if (!isWaking) {
+      setWakeSec(0);
+      return;
+    }
+    const secTimer = setInterval(() => {
+      setWakeSec((s) => s + 1);
+    }, 1000);
+    const noteTimer = setInterval(() => {
+      setNoteIdx((i) => (i + 1) % COLD_START_NOTES.length);
+    }, 5500);
+    return () => {
+      clearInterval(secTimer);
+      clearInterval(noteTimer);
+    };
+  }, [isWaking]);
+
   const doneCount = steps.filter(
     (s) => s.status === "done" || s.status === "skipped"
   ).length;
@@ -45,13 +76,21 @@ export function ResearchProgress({
   const hasRunning = steps.some((s) => s.status === "running");
   const pct = Math.round((doneCount / steps.length) * 100);
 
-  const ledgerItems: EventLedgerItem[] = steps.map((step, idx) => ({
-    id: step.id,
-    meta: String(idx + 1).padStart(2, "0"),
-    state: mapStepToLedgerState(step.status),
-    title: step.label,
-    detail: step.message,
-  }));
+  const ledgerItems: EventLedgerItem[] = steps.map((step, idx) => {
+    const isWakeRow = step.id === "engine_wake";
+    const meta = isWakeRow ? "00" : String(idx).padStart(2, "0");
+    let detail = step.message;
+    if (isWakeRow && step.status === "running") {
+      detail = `Booting cloud backend (${String(wakeSec).padStart(2, "0")}s elapsed · free-tier cold start ~30–50s)...`;
+    }
+    return {
+      id: step.id,
+      meta,
+      state: mapStepToLedgerState(step.status),
+      title: step.label,
+      detail,
+    };
+  });
 
   return (
     <motion.section
@@ -70,6 +109,8 @@ export function ResearchProgress({
           <h2 className="font-display text-lg font-bold tracking-tight text-[var(--ink)]">
             {hasError
               ? `Halted: ${activeCompany}`
+              : isWaking
+              ? `Booting Engine: ${activeCompany}`
               : hasRunning
               ? `Executing: ${activeCompany}`
               : `Completed: ${activeCompany}`}
@@ -100,6 +141,20 @@ export function ResearchProgress({
           style={{ width: `${Math.max(pct, hasRunning ? 6 : 0)}%` }}
         />
       </div>
+
+      {/* Helpful rotating margin note during cold start (>2s) */}
+      {isWaking && wakeSec >= 2 && (
+        <motion.div
+          key={noteIdx}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 0.2 }}
+          className="border-l-4 border-[var(--signal)] bg-[var(--paper-raised)] px-3 py-2 font-mono text-[11px] text-[var(--ink-muted)]"
+        >
+          <span className="font-bold uppercase text-[var(--ink)]">Note: </span>
+          {COLD_START_NOTES[noteIdx]}
+        </motion.div>
+      )}
 
       <EventLedger items={ledgerItems} ariaLabel="Pipeline execution steps" />
     </motion.section>
