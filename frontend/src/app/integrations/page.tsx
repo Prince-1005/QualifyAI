@@ -1,9 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { motion } from "motion/react";
-import { Check, Copy, KeyRound, Loader2 } from "lucide-react";
-import { apiFetch } from "@/lib/api";
+import { Check, Copy, KeyRound, Loader2, RefreshCw } from "lucide-react";
+import { apiFetch, UserPublic } from "@/lib/api";
 import { ActionButton } from "@/components/ui/ActionButton";
 import { AlertBanner } from "@/components/ui/AlertBanner";
 import { EventLedger, EventLedgerItem } from "@/components/ui/EventLedger";
@@ -14,10 +14,40 @@ interface LinkCodeResponse {
 }
 
 export default function IntegrationsPage() {
+  const [user, setUser] = useState<UserPublic | null>(null);
   const [linkResult, setLinkResult] = useState<LinkCodeResponse | null>(null);
   const [loading, setLoading] = useState(false);
+  const [checkingStatus, setCheckingStatus] = useState(false);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const refreshLinkStatus = useCallback(async (showSpinner = false) => {
+    if (showSpinner) setCheckingStatus(true);
+    try {
+      const me = await apiFetch<UserPublic>("/auth/me");
+      setUser(me);
+      if (me.telegram_chat_id) {
+        setLinkResult(null);
+      }
+    } catch {
+      // Unauthenticated users will see an error when requesting a code
+    } finally {
+      if (showSpinner) setCheckingStatus(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshLinkStatus(false);
+  }, [refreshLinkStatus]);
+
+  // Poll /auth/me every 3s while waiting for the user to send /link <code> in Telegram
+  useEffect(() => {
+    if (!linkResult || user?.telegram_chat_id) return;
+    const timer = setInterval(() => {
+      refreshLinkStatus(false);
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [linkResult, user?.telegram_chat_id, refreshLinkStatus]);
 
   async function handleLinkTelegram(e: React.FormEvent) {
     e.preventDefault();
@@ -50,32 +80,36 @@ export default function IntegrationsPage() {
     }
   }
 
+  const isLinked = Boolean(user?.telegram_chat_id);
+
   const flowSteps: EventLedgerItem[] = [
     {
       id: "step-generate",
       meta: "01",
-      state: linkResult ? "complete" : "pending",
-      badgeText: linkResult ? "Issued" : "Step 1",
+      state: isLinked || linkResult ? "complete" : "pending",
+      badgeText: isLinked ? "Done" : linkResult ? "Issued" : "Step 1",
       title: "Generate a short-lived linking code",
       detail: "Sign in first, then request a 6-digit code from the backend.",
     },
     {
       id: "step-send",
       meta: "02",
-      state: linkResult ? "running" : "pending",
-      badgeText: linkResult ? "Action" : "Step 2",
+      state: isLinked ? "complete" : linkResult ? "running" : "pending",
+      badgeText: isLinked ? "Linked" : linkResult ? "Waiting" : "Step 2",
       title: "Send the /link command to your Telegram bot",
-      detail: linkResult
+      detail: isLinked
+        ? `Connected to Telegram chat ID ${user?.telegram_chat_id}.`
+        : linkResult
         ? `Message /link ${linkResult.telegram_link_code} within ${
             linkResult.expires_in_minutes ?? 10
-          } minutes.`
+          } minutes. Checking automatically...`
         : "Open your bot chat in Telegram and send /link <code>.",
     },
     {
       id: "step-research",
       meta: "03",
-      state: "pending",
-      badgeText: "Usage",
+      state: isLinked ? "complete" : "pending",
+      badgeText: isLinked ? "Ready" : "Step 3",
       title: "Run lookups directly from Telegram",
       detail:
         "Send /research <company> or upload a CSV (max 5 rows) to receive a summary and PDF.",
@@ -108,6 +142,15 @@ export default function IntegrationsPage() {
         </AlertBanner>
       )}
 
+      {isLinked && (
+        <AlertBanner tone="success" title="Telegram Connected">
+          Your account is linked to Telegram chat ID{" "}
+          <code className="font-mono font-bold">{user?.telegram_chat_id}</code>.
+          Any <code>/research</code> or CSV lookup sent to your bot will sync to
+          your History.
+        </AlertBanner>
+      )}
+
       <div className="grid gap-6 lg:grid-cols-5">
         <form
           onSubmit={handleLinkTelegram}
@@ -115,7 +158,7 @@ export default function IntegrationsPage() {
         >
           <div className="border-b-2 border-[var(--ink)] pb-3">
             <h2 className="font-display text-lg font-bold text-[var(--ink)]">
-              Issue Link Code
+              {isLinked ? "Re-link Telegram" : "Issue Link Code"}
             </h2>
             <p className="mt-1 font-mono text-[11px] text-[var(--ink-muted)]">
               Expires automatically in 10 minutes.
@@ -133,7 +176,11 @@ export default function IntegrationsPage() {
             ) : (
               <KeyRound className="h-4 w-4" />
             )}
-            {loading ? "Generating..." : "Generate Telegram Link Code"}
+            {loading
+              ? "Generating..."
+              : isLinked
+              ? "Generate New Link Code"
+              : "Generate Telegram Link Code"}
           </ActionButton>
 
           {linkResult && (
@@ -164,9 +211,22 @@ export default function IntegrationsPage() {
                   )}
                 </ActionButton>
               </div>
-              <p className="font-mono text-[11px] text-[var(--ink-muted)]">
-                Valid for {linkResult.expires_in_minutes ?? 10} minutes.
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-mono text-[11px] text-[var(--ink-muted)]">
+                  Valid for {linkResult.expires_in_minutes ?? 10} minutes.
+                </p>
+                <ActionButton
+                  variant="secondary"
+                  size="sm"
+                  disabled={checkingStatus}
+                  onClick={() => refreshLinkStatus(true)}
+                >
+                  <RefreshCw
+                    className={`h-3 w-3 ${checkingStatus ? "ledger-spin" : ""}`}
+                  />
+                  Check status
+                </ActionButton>
+              </div>
             </div>
           )}
         </form>
