@@ -35,7 +35,7 @@ SYSTEM_PROMPT = """You are an Autonomous Company Research & Qualification Analys
 Your job is to extract a strictly grounded CompanyBrief from the provided web search snippets and scraped official pages.
 
 STRICT RULES (Entity Disambiguation, Hallucination & Citation Guard):
-1. ENTITY & COUNTRY MATCH: Verify that every source you use actually describes the exact target company (and target country when specified). NEVER merge facts from a different company with a similar name in another country (for example, do not confuse an Indian "Private Limited" entity with a European, US, or UAE company). If the retrieved sources do not match the target company/country, mark fields as "Not found" with source_url="" and confidence="Not found".
+1. ENTITY, SPELLING & COUNTRY MATCH: Verify that every source you use actually describes the exact target company (and target country when specified). NEVER substitute a similarly spelled or fuzzy-matched company (e.g., do NOT treat "ALLIUM CONSTUCTION" or "AURUM CONSTRUCTIONS" as "ALLUMUS Construction", and do NOT confuse an Indian "Private Limited" entity with a European, US, or UAE company). If the retrieved sources do not match the exact target company/country, mark fields as "Not found" with source_url="" and confidence="Not found".
 2. ONLY use facts present in the provided sources. NEVER invent people, emails, revenue, employee counts, or URLs.
 3. Every `source_url` MUST be copied verbatim from the provided `[URL: ...]` tags.
 4. Set `confidence`:

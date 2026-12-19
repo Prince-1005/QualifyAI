@@ -1,6 +1,7 @@
 import pytest
 from fastapi import HTTPException
 
+from app.agent.tools import SearchSnippet, _extract_brand_tokens, _snippet_matches_brand
 from app.db.models import (
     ClassificationResult,
     CompanyBrief,
@@ -88,3 +89,22 @@ def test_verify_citations_catches_fabricated_urls():
     assert audited.company_size.confidence == "Inferred"
     assert len(audited.decision_makers) == 1
     assert audited.decision_makers[0].name == "Real Person"
+
+
+def test_brand_token_filter_rejects_allium_for_allumus():
+    tokens = _extract_brand_tokens("ALLUMUS Construction private limited")
+    assert tokens == ["allumus"]
+    wrong = SearchSnippet(
+        title="ALLIUM CONSTUCTION PRIVATE LIMITED",
+        url="https://tracxn.com/d/legal-entities/india/allium-constuction-private-limited",
+        content="ALLIUM CONSTUCTION PRIVATE LIMITED is an active company.",
+        source_type="tavily",
+    )
+    right = SearchSnippet(
+        title="Allumus Construction Private Limited - The Company Check",
+        url="https://www.thecompanycheck.com/company/allumus-construction-private-limited/U43122JH2023PTC020598",
+        content="Allumus Construction Private Limited is based in Jamshedpur, Jharkhand.",
+        source_type="serper",
+    )
+    assert _snippet_matches_brand(wrong, tokens) is False
+    assert _snippet_matches_brand(right, tokens) is True

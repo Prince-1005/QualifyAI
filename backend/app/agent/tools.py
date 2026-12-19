@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 import logging
+import re
 from urllib.parse import quote_plus, urljoin, urlparse
 
 import feedparser
@@ -161,6 +162,48 @@ def detect_country(company: str, explicit_country: str = "") -> dict:
     }
 
 
+GENERIC_CORP_TOKENS = {
+    "private",
+    "limited",
+    "pvt",
+    "ltd",
+    "llp",
+    "inc",
+    "corp",
+    "llc",
+    "plc",
+    "co",
+    "company",
+    "group",
+    "india",
+    "construction",
+    "constructions",
+    "solutions",
+    "services",
+    "technologies",
+    "technology",
+    "systems",
+    "enterprises",
+    "industries",
+    "infra",
+    "infrastructure",
+}
+
+
+def _extract_brand_tokens(company: str) -> list[str]:
+    """Return distinctive lowercase tokens (e.g., 'allumus', 'jbp', 'trenchless')."""
+    tokens = re.findall(r"[a-z0-9]+", company.lower())
+    distinctive = [t for t in tokens if len(t) >= 2 and t not in GENERIC_CORP_TOKENS]
+    return distinctive or [t for t in tokens if len(t) >= 2]
+
+
+def _snippet_matches_brand(snippet: "SearchSnippet", brand_tokens: list[str]) -> bool:
+    """Keep snippet only if the primary distinctive brand token appears in title/URL/content."""
+    if not brand_tokens:
+        return True
+    haystack = f"{snippet.title} {snippet.url} {snippet.content}".lower()
+    # Primary token (first distinctive word, e.g., 'allumus' or 'jbp') must match
+    return brand_tokens[0] in haystack
 @dataclass
 class SearchSnippet:
     title: str
@@ -288,17 +331,23 @@ async def search_company_web(
             _ddg_search(reg_queries, region=profile["ddg_region"], max_results=5)
         )
 
-    # Deduplicate snippets by normalized URL
+    # Deduplicate snippets by normalized URL and filter out mismatched lookalike entities
+    brand_tokens = _extract_brand_tokens(company)
     seen_urls: set[str] = set()
     deduped: list[SearchSnippet] = []
     for s in snippets:
         norm = s.url.rstrip("/")
-        if norm and norm not in seen_urls:
-            seen_urls.add(norm)
-            deduped.append(s)
+        if not norm or norm in seen_urls:
+            continue
+        if not _snippet_matches_brand(s, brand_tokens):
+            continue
+        seen_urls.add(norm)
+        deduped.append(s)
 
     # 4. Genuine recent news from Google News RSS (0 API credits)
-    deduped.extend(await _fetch_google_news_rss(company, profile=profile))
+    for news_item in await _fetch_google_news_rss(company, profile=profile):
+        if _snippet_matches_brand(news_item, brand_tokens):
+            deduped.append(news_item)
     return deduped
 
 
