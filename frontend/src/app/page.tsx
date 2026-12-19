@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { motion } from "motion/react";
 import { Loader2, Search, Upload } from "lucide-react";
@@ -15,8 +15,51 @@ import { ActionButton } from "@/components/ui/ActionButton";
 import { AlertBanner } from "@/components/ui/AlertBanner";
 import { useBackendWarmup } from "@/components/ui/BackendWarmupProvider";
 
+const FALLBACK_COUNTRIES = [
+  "Australia",
+  "Brazil",
+  "Canada",
+  "France",
+  "Germany",
+  "India",
+  "Japan",
+  "Netherlands",
+  "Singapore",
+  "United Arab Emirates",
+  "United Kingdom",
+  "United States",
+];
+
+function getAllCountryNames(): string[] {
+  try {
+    const intlObj = Intl as unknown as {
+      supportedValuesOf?: (key: string) => string[];
+      DisplayNames?: typeof Intl.DisplayNames;
+    };
+    const regions = intlObj.supportedValuesOf?.("region") ?? [];
+    if (regions.length > 0 && typeof Intl.DisplayNames === "function") {
+      const display = new Intl.DisplayNames(["en"], { type: "region" });
+      const names = new Set<string>();
+      for (const code of regions) {
+        if (!/^[A-Z]{2}$/.test(code)) continue;
+        const name = display.of(code);
+        if (name && name !== code && !/unknown/i.test(name)) {
+          names.add(name);
+        }
+      }
+      if (names.size > 0) {
+        return Array.from(names).sort((a, b) => a.localeCompare(b));
+      }
+    }
+  } catch {
+    // Fallback below
+  }
+  return FALLBACK_COUNTRIES;
+}
+
 export default function ResearchPage() {
   const { engineState, ensureBackendAwake } = useBackendWarmup();
+  const countries = useMemo(() => getAllCountryNames(), []);
   const [company, setCompany] = useState("");
   const [country, setCountry] = useState("");
   const [forceRefresh, setForceRefresh] = useState(false);
@@ -307,9 +350,11 @@ export default function ResearchPage() {
                 className="w-full min-h-11 border-2 border-[var(--ink)] bg-[var(--paper)] px-3 py-2 font-mono text-sm text-[var(--ink)]"
               >
                 <option value="">Auto-detect from name / legal suffix</option>
-                <option value="India">India</option>
-                <option value="United States">United States</option>
-                <option value="United Kingdom">United Kingdom</option>
+                {countries.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
               </select>
             </div>
 
