@@ -66,7 +66,9 @@ async def research_single_company(
 
     if brief is None:
         await _enforce_daily_quota(user_id)
-        brief, _ = await run_company_research(company)
+        brief, _ = await run_company_research(
+            company, user_id=user_id, channel=channel
+        )
         expires_at = now + timedelta(hours=settings.CACHE_TTL_HOURS)
         await db.company_cache.update_one(
             {"domain": domain_key},
@@ -149,7 +151,9 @@ async def research_single_company_stream(
             "message": "Cache miss — starting live web research.",
         }
         await _enforce_daily_quota(user_id)
-        async for evt in stream_company_research(company):
+        async for evt in stream_company_research(
+            company, user_id=user_id, channel=channel
+        ):
             if evt.get("step") == "_result":
                 brief = evt["brief"]
             else:

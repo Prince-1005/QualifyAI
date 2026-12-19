@@ -27,9 +27,10 @@ yarn-error.log*
 .pnpm-debug.log*
 tsconfig.tsbuildinfo
 
-# OS / Editor
+# OS / Editor / Local Agent Skills
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
 *.log
+.agents/
