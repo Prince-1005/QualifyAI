@@ -94,6 +94,7 @@ class UserPublic(BaseModel):
 
 class ResearchRequest(BaseModel):
     company: str = Field(min_length=2, max_length=100)
+    country: str = Field(default="", max_length=60)
     force_refresh: bool = False
 
 

@@ -24,6 +24,7 @@ async def research_one(
     return await research_single_company(
         user_id=user_id,
         raw_company=payload.company,
+        country=payload.country,
         channel="web",
         force_refresh=payload.force_refresh,
     )
@@ -39,6 +40,7 @@ async def research_one_stream(
             async for evt in research_single_company_stream(
                 user_id=user_id,
                 raw_company=payload.company,
+                country=payload.country,
                 channel="web",
                 force_refresh=payload.force_refresh,
             ):

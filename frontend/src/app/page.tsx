@@ -18,6 +18,7 @@ import { useBackendWarmup } from "@/components/ui/BackendWarmupProvider";
 export default function ResearchPage() {
   const { engineState, ensureBackendAwake } = useBackendWarmup();
   const [company, setCompany] = useState("");
+  const [country, setCountry] = useState("");
   const [forceRefresh, setForceRefresh] = useState(false);
   const [csvFile, setCsvFile] = useState<File | null>(null);
   const [loading, setLoading] = useState(false);
@@ -79,7 +80,11 @@ export default function ResearchPage() {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ company: target, force_refresh: forceRefresh }),
+        body: JSON.stringify({
+          company: target,
+          country: country.trim(),
+          force_refresh: forceRefresh,
+        }),
       });
 
       if (!res.ok) {
@@ -283,9 +288,29 @@ export default function ResearchPage() {
                 maxLength={100}
                 value={company}
                 onChange={(e) => setCompany(e.target.value)}
-                placeholder="Stripe, Notion, razorpay.com"
+                placeholder="Stripe, Notion, JBP Trenchless Private Limited"
                 className="w-full min-h-11 border-2 border-[var(--ink)] bg-[var(--paper)] px-3 py-2 font-mono text-sm text-[var(--ink)] placeholder:text-[var(--ink-muted)]/70"
               />
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="country-select"
+                className="block font-mono text-[11px] font-bold uppercase tracking-[0.08em] text-[var(--ink)]"
+              >
+                Target country (optional)
+              </label>
+              <select
+                id="country-select"
+                value={country}
+                onChange={(e) => setCountry(e.target.value)}
+                className="w-full min-h-11 border-2 border-[var(--ink)] bg-[var(--paper)] px-3 py-2 font-mono text-sm text-[var(--ink)]"
+              >
+                <option value="">Auto-detect from name / legal suffix</option>
+                <option value="India">India</option>
+                <option value="United States">United States</option>
+                <option value="United Kingdom">United Kingdom</option>
+              </select>
             </div>
 
             <label className="flex cursor-pointer items-start gap-2.5 border-2 border-[var(--ink)] bg-[var(--paper)] px-3 py-2.5 text-xs text-[var(--ink)]">

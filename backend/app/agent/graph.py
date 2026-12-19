@@ -9,6 +9,7 @@ from langgraph.graph import END, START, StateGraph
 
 from app.agent.tools import (
     SearchSnippet,
+    detect_country,
     scrape_urls_markdown,
     search_company_web,
     select_candidate_urls,
@@ -22,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 class ResearchState(TypedDict):
     company_input: str
+    country: str
     snippets: list[SearchSnippet]
     collected_urls: set[str]
     brief: CompanyBrief | None
@@ -32,17 +34,18 @@ class ResearchState(TypedDict):
 SYSTEM_PROMPT = """You are an Autonomous Company Research & Qualification Analyst.
 Your job is to extract a strictly grounded CompanyBrief from the provided web search snippets and scraped official pages.
 
-STRICT RULES (Hallucination & Citation Guard):
-1. ONLY use facts present in the provided sources. NEVER invent people, emails, revenue, employee counts, or URLs.
-2. Every `source_url` MUST be copied verbatim from the provided `[URL: ...]` tags.
-3. Set `confidence`:
-   - "Verified": directly stated on an official company page, press release, or authoritative news article.
+STRICT RULES (Entity Disambiguation, Hallucination & Citation Guard):
+1. ENTITY & COUNTRY MATCH: Verify that every source you use actually describes the exact target company (and target country when specified). NEVER merge facts from a different company with a similar name in another country (for example, do not confuse an Indian "Private Limited" entity with a European, US, or UAE company). If the retrieved sources do not match the target company/country, mark fields as "Not found" with source_url="" and confidence="Not found".
+2. ONLY use facts present in the provided sources. NEVER invent people, emails, revenue, employee counts, or URLs.
+3. Every `source_url` MUST be copied verbatim from the provided `[URL: ...]` tags.
+4. Set `confidence`:
+   - "Verified": directly stated on an official company page, corporate registry (e.g., ZaubaCorp, TheCompanyCheck, Tofler, SEC), press release, or authoritative news article.
    - "Inferred": reasonably deduced from available evidence.
-   - "Not found": information is missing from the sources (set value to "Not found" and source_url to "").
-4. For `classification`: you MUST clearly determine whether the company is `B2B`, `B2C`, `Both`, or `Not found`.
+   - "Not found": information is missing or sources refer to a different entity (set value to "Not found" and source_url to "").
+5. For `classification`: you MUST clearly determine whether the company is `B2B`, `B2C`, `Both`, or `Not found`.
    - Provide a crisp 1-2 sentence `rationale` explicitly explaining *why* it is B2B, B2C, or Both.
    - Provide at least 2 concrete `evidence` items (when available in sources) covering pricing model (e.g., per-seat/enterprise contracts vs. consumer subscriptions), product/solutions pages, target customer segments, or named client types, each with its exact `source_url` and `confidence`.
-5. For `meeting_prep`: write 3 tailored discovery questions and 2 likely sales objections with suggested responses grounded in their business model.
+6. For `meeting_prep`: write 3 tailored discovery questions and 2 likely sales objections with suggested responses grounded in their business model (or note if company details were not found).
 """
 
 
@@ -159,7 +162,9 @@ def _build_structured_llm():
 
 
 async def search_node(state: ResearchState) -> dict:
-    snippets = await search_company_web(state["company_input"])
+    snippets = await search_company_web(
+        state["company_input"], country=state.get("country", "")
+    )
     urls = {s.url for s in snippets if s.url}
     return {"snippets": snippets, "collected_urls": urls}
 
@@ -192,8 +197,14 @@ async def extract_node(state: ResearchState) -> dict:
             + "\nOnly cite exact [URL: ...] values from the sources above.\n"
         )
 
+    target_country = detect_country(
+        state["company_input"], state.get("country", "")
+    )["label"]
+    country_line = f"Target Country: {target_country}\n" if target_country else ""
+
     user_msg = (
         f"Target Company: {state['company_input']}\n"
+        f"{country_line}"
         f"{retry_note}\n"
         f"SOURCES:\n{''.join(context_blocks)}"
     )
@@ -240,6 +251,7 @@ research_graph = build_research_graph()
 
 async def run_company_research(
     company: str,
+    country: str = "",
     user_id: str | None = None,
     channel: str = "web",
 ) -> tuple[CompanyBrief, set[str]]:
@@ -247,6 +259,7 @@ async def run_company_research(
     config = {"callbacks": callbacks} if callbacks else {}
     initial_state: ResearchState = {
         "company_input": company,
+        "country": country,
         "snippets": [],
         "collected_urls": set(),
         "brief": None,
@@ -264,6 +277,7 @@ async def run_company_research(
 
 async def stream_company_research(
     company: str,
+    country: str = "",
     user_id: str | None = None,
     channel: str = "web",
 ):
@@ -272,6 +286,7 @@ async def stream_company_research(
     config = {"callbacks": callbacks} if callbacks else {}
     initial_state: ResearchState = {
         "company_input": company,
+        "country": country,
         "snippets": [],
         "collected_urls": set(),
         "brief": None,

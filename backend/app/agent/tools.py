@@ -12,6 +12,75 @@ from app.guardrails.validators import is_safe_public_url
 
 MAX_PAGE_CHARS = 5500
 
+COUNTRY_PROFILES: dict[str, dict[str, str]] = {
+    "india": {
+        "label": "India",
+        "ddg_region": "in-en",
+        "news_hl": "en-IN",
+        "news_gl": "IN",
+        "news_ceid": "IN:en",
+        "registry_hint": "zaubacorp OR thecompanycheck OR tofler OR tracxn OR indiamart",
+    },
+    "united states": {
+        "label": "United States",
+        "ddg_region": "us-en",
+        "news_hl": "en-US",
+        "news_gl": "US",
+        "news_ceid": "US:en",
+        "registry_hint": "sec.gov OR crunchbase OR linkedin",
+    },
+    "united kingdom": {
+        "label": "United Kingdom",
+        "ddg_region": "uk-en",
+        "news_hl": "en-GB",
+        "news_gl": "GB",
+        "news_ceid": "GB:en",
+        "registry_hint": "companieshouse.gov.uk OR endole",
+    },
+}
+
+
+def detect_country(company: str, explicit_country: str = "") -> dict[str, str]:
+    """Resolve target country from explicit input or corporate legal suffix."""
+    cleaned = explicit_country.strip().lower()
+    if cleaned:
+        if cleaned in COUNTRY_PROFILES:
+            return COUNTRY_PROFILES[cleaned]
+        return {
+            "label": explicit_country.strip(),
+            "ddg_region": "wt-wt",
+            "news_hl": "en-US",
+            "news_gl": "US",
+            "news_ceid": "US:en",
+            "registry_hint": "",
+        }
+
+    low = company.lower()
+    if any(
+        tok in low
+        for tok in (
+            "private limited",
+            "pvt ltd",
+            "pvt. ltd",
+            "(india)",
+            " india",
+        )
+    ):
+        return COUNTRY_PROFILES["india"]
+    if any(tok in low for tok in (" llc", " inc", " corp")):
+        return COUNTRY_PROFILES["united states"]
+    if any(tok in low for tok in (" plc", " uk")):
+        return COUNTRY_PROFILES["united kingdom"]
+
+    return {
+        "label": "",
+        "ddg_region": "wt-wt",
+        "news_hl": "en-US",
+        "news_gl": "US",
+        "news_ceid": "US:en",
+        "registry_hint": "",
+    }
+
 
 @dataclass
 class SearchSnippet:
@@ -21,15 +90,31 @@ class SearchSnippet:
     source_type: str  # "tavily" | "ddg" | "news_rss" | "official_scrape"
 
 
-async def search_company_web(company: str) -> list[SearchSnippet]:
-    """Run targeted web searches (Tavily primary, DDG fallback) + Google News RSS."""
+async def search_company_web(
+    company: str, country: str = ""
+) -> list[SearchSnippet]:
+    """Run country-aware web searches (Tavily + regional DDG) + Google News RSS."""
     settings = get_settings()
+    profile = detect_country(company, country)
+    country_label = profile["label"]
     snippets: list[SearchSnippet] = []
 
+    country_suffix = f" {country_label}" if country_label else ""
     queries = [
-        f"{company} official website pricing product B2B B2C customers",
-        f"{company} company size headquarters leadership team competitors",
+        f'"{company}"{country_suffix} official website products services',
+        f'"{company}"{country_suffix} headquarters directors size competitors',
     ]
+
+    # When a country/registry context is known (e.g., Indian Private Limited),
+    # run regional exact-quote DDG search FIRST so local registry & .in pages
+    # are prioritized ahead of foreign global matches.
+    if country_label:
+        reg_queries = [f'"{company}"']
+        if profile["registry_hint"]:
+            reg_queries.append(f'"{company}" ({profile["registry_hint"]})')
+        snippets.extend(
+            _ddg_search(reg_queries, region=profile["ddg_region"], max_results=5)
+        )
 
     if settings.TAVILY_API_KEY:
         try:
@@ -52,22 +137,32 @@ async def search_company_web(company: str) -> list[SearchSnippet]:
                             )
                         )
         except Exception:
-            # Fall back to DuckDuckGo if Tavily fails or exhausts credits
-            snippets.extend(_ddg_search(queries))
+            snippets.extend(_ddg_search(queries, region=profile["ddg_region"]))
     else:
-        snippets.extend(_ddg_search(queries))
+        snippets.extend(_ddg_search(queries, region=profile["ddg_region"]))
+
+    # Deduplicate snippets by normalized URL
+    seen_urls: set[str] = set()
+    deduped: list[SearchSnippet] = []
+    for s in snippets:
+        norm = s.url.rstrip("/")
+        if norm and norm not in seen_urls:
+            seen_urls.add(norm)
+            deduped.append(s)
 
     # Add genuine recent news from Google News RSS (0 API credits)
-    snippets.extend(await _fetch_google_news_rss(company))
-    return snippets
+    deduped.extend(await _fetch_google_news_rss(company, profile=profile))
+    return deduped
 
 
-def _ddg_search(queries: list[str]) -> list[SearchSnippet]:
+def _ddg_search(
+    queries: list[str], region: str = "wt-wt", max_results: int = 4
+) -> list[SearchSnippet]:
     results: list[SearchSnippet] = []
     try:
         with DDGS() as ddgs:
             for q in queries:
-                for r in ddgs.text(q, max_results=4):
+                for r in ddgs.text(q, region=region, max_results=max_results):
                     url = r.get("href", "")
                     if url:
                         results.append(
@@ -83,8 +178,15 @@ def _ddg_search(queries: list[str]) -> list[SearchSnippet]:
     return results
 
 
-async def _fetch_google_news_rss(company: str, limit: int = 4) -> list[SearchSnippet]:
-    rss_url = f"https://news.google.com/rss/search?q={quote_plus(company)}&hl=en-US&gl=US&ceid=US:en"
+async def _fetch_google_news_rss(
+    company: str, profile: dict[str, str] | None = None, limit: int = 4
+) -> list[SearchSnippet]:
+    prof = profile or COUNTRY_PROFILES["united states"]
+    q = f'"{company}" {prof["label"]}'.strip()
+    rss_url = (
+        f"https://news.google.com/rss/search?q={quote_plus(q)}"
+        f"&hl={prof['news_hl']}&gl={prof['news_gl']}&ceid={prof['news_ceid']}"
+    )
     items: list[SearchSnippet] = []
     try:
         async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
@@ -111,12 +213,21 @@ async def _fetch_google_news_rss(company: str, limit: int = 4) -> list[SearchSni
 
 
 def select_candidate_urls(snippets: list[SearchSnippet], max_urls: int = 4) -> list[str]:
-    """Pick up to max_urls high-signal pages (official home, pricing, about/team)."""
+    """Pick up to max_urls high-signal pages (official home, pricing, about/team, registry)."""
     urls: list[str] = []
     seen_roots: dict[str, int] = {}
 
-    # Prioritize pricing/about/leadership/home URLs
-    priority_keywords = ("pricing", "about", "team", "leadership", "solutions", "product")
+    priority_keywords = (
+        "pricing",
+        "about",
+        "team",
+        "leadership",
+        "solutions",
+        "product",
+        "zaubacorp",
+        "thecompanycheck",
+        "tofler",
+    )
 
     def _score(s: SearchSnippet) -> int:
         if s.source_type == "news_rss":
@@ -139,8 +250,13 @@ def select_candidate_urls(snippets: list[SearchSnippet], max_urls: int = 4) -> l
         if s.url not in urls and is_safe_public_url(s.url):
             urls.append(s.url)
             seen_roots[root] = seen_roots.get(root, 0) + 1
-            # Also try official /pricing and /about on first primary domain
-            if len(urls) == 1 and "linkedin.com" not in root and "wikipedia.org" not in root:
+            if (
+                len(urls) == 1
+                and "linkedin.com" not in root
+                and "wikipedia.org" not in root
+                and "zaubacorp.com" not in root
+                and "thecompanycheck.com" not in root
+            ):
                 base = f"{parsed.scheme}://{parsed.netloc}"
                 for sub in ("/pricing", "/about"):
                     candidate = urljoin(base, sub)

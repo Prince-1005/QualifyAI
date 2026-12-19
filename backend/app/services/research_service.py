@@ -43,12 +43,15 @@ def _doc_to_history_out(doc: dict) -> HistoryRecordOut:
 async def research_single_company(
     user_id: str,
     raw_company: str,
+    country: str = "",
     channel: ChannelType = "web",
     force_refresh: bool = False,
     batch_id: str | None = None,
 ) -> HistoryRecordOut:
     company = sanitize_company_input(raw_company)
-    domain_key = normalize_domain_key(company)
+    base_key = normalize_domain_key(company)
+    country_slug = normalize_domain_key(country) if country.strip() else ""
+    domain_key = f"{base_key}__{country_slug}" if country_slug else base_key
     db = get_db()
     settings = get_settings()
     now = datetime.now(timezone.utc)
@@ -67,7 +70,7 @@ async def research_single_company(
     if brief is None:
         await _enforce_daily_quota(user_id)
         brief, _ = await run_company_research(
-            company, user_id=user_id, channel=channel
+            company, country=country, user_id=user_id, channel=channel
         )
         expires_at = now + timedelta(hours=settings.CACHE_TTL_HOURS)
         await db.company_cache.update_one(
@@ -102,6 +105,7 @@ async def research_single_company(
 async def research_single_company_stream(
     user_id: str,
     raw_company: str,
+    country: str = "",
     channel: ChannelType = "web",
     force_refresh: bool = False,
 ):
@@ -112,7 +116,9 @@ async def research_single_company_stream(
         "message": "Validating input & checking prompt-injection guardrails...",
     }
     company = sanitize_company_input(raw_company)
-    domain_key = normalize_domain_key(company)
+    base_key = normalize_domain_key(company)
+    country_slug = normalize_domain_key(country) if country.strip() else ""
+    domain_key = f"{base_key}__{country_slug}" if country_slug else base_key
     yield {
         "step": "input_guard",
         "status": "done",
@@ -152,7 +158,7 @@ async def research_single_company_stream(
         }
         await _enforce_daily_quota(user_id)
         async for evt in stream_company_research(
-            company, user_id=user_id, channel=channel
+            company, country=country, user_id=user_id, channel=channel
         ):
             if evt.get("step") == "_result":
                 brief = evt["brief"]
