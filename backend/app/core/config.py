@@ -38,6 +38,12 @@ class Settings(BaseSettings):
     # Search
     TAVILY_API_KEY: str = ""
     SERPER_API_KEY: str = ""
+    SERPAPI_KEY: str = ""
+    SERP_API_KEY: str = ""
+
+    @property
+    def resolved_serpapi_key(self) -> str:
+        return (self.SERPAPI_KEY or self.SERP_API_KEY).strip()
 
     # Langfuse
     LANGFUSE_PUBLIC_KEY: str = ""

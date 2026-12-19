@@ -310,12 +310,24 @@ async def stream_company_research(
         ):
             for node_name, update in event.items():
                 if node_name == "search":
-                    count = len(update.get("snippets", []))
+                    snips = update.get("snippets", [])
+                    count = len(snips)
+                    by_src: dict[str, int] = {}
+                    for s in snips:
+                        by_src[s.source_type] = by_src.get(s.source_type, 0) + 1
+                    breakdown = ", ".join(
+                        f"{k}: {v}" for k, v in sorted(by_src.items())
+                    )
+                    detail_msg = (
+                        f"Collected {count} matching results ({breakdown})."
+                        if breakdown
+                        else "Collected 0 matching results for this exact company name."
+                    )
                     collected_urls |= set(update.get("collected_urls", set()))
                     yield {
                         "step": "search",
                         "status": "done",
-                        "message": f"Collected {count} search & news results.",
+                        "message": detail_msg,
                     }
                     yield {
                         "step": "scrape",

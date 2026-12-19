@@ -245,6 +245,43 @@ async def _serper_search(
     return results
 
 
+async def _serpapi_search(
+    queries: list[str], api_key: str, gl: str = "us", num: int = 5
+) -> list[SearchSnippet]:
+    """Official Google SERP API (serpapi.com) — never blocked on cloud datacenter IPs."""
+    results: list[SearchSnippet] = []
+    async with httpx.AsyncClient(timeout=12.0) as client:
+        for q in queries:
+            try:
+                resp = await client.get(
+                    "https://serpapi.com/search.json",
+                    params={
+                        "q": q,
+                        "gl": gl,
+                        "hl": "en",
+                        "num": num,
+                        "api_key": api_key,
+                    },
+                )
+                if resp.status_code != 200:
+                    logger.warning("SerpApi returned HTTP %s for %s", resp.status_code, q)
+                    continue
+                for item in resp.json().get("organic_results", []):
+                    url = item.get("link", "")
+                    if url:
+                        results.append(
+                            SearchSnippet(
+                                title=item.get("title", ""),
+                                url=url,
+                                content=item.get("snippet", "")[:1500],
+                                source_type="serper",
+                            )
+                        )
+            except Exception as exc:
+                logger.warning("SerpApi search failed for %s: %s", q, exc)
+    return results
+
+
 async def search_company_web(
     company: str, country: str = ""
 ) -> list[SearchSnippet]:
@@ -260,15 +297,24 @@ async def search_company_web(
         f'"{company}"{country_suffix} headquarters directors size competitors',
     ]
 
-    # 1. Official Google SERP via Serper.dev (best for local/country-specific entities on Render)
+    # 1. Official Google SERP via Serper.dev or SerpApi.com (never blocked on Render)
+    serp_queries = [f'"{company}"']
+    if country_label:
+        serp_queries.append(f'"{company}" {country_label}')
     if settings.SERPER_API_KEY:
-        serper_queries = [f'"{company}"{country_suffix}']
-        if profile["registry_hint"]:
-            serper_queries.append(f'"{company}" ({profile["registry_hint"]})')
         snippets.extend(
             await _serper_search(
-                serper_queries,
+                serp_queries,
                 api_key=settings.SERPER_API_KEY,
+                gl=profile["serper_gl"],
+                num=5,
+            )
+        )
+    if settings.resolved_serpapi_key:
+        snippets.extend(
+            await _serpapi_search(
+                serp_queries,
+                api_key=settings.resolved_serpapi_key,
                 gl=profile["serper_gl"],
                 num=5,
             )
@@ -322,8 +368,9 @@ async def search_company_web(
         except Exception as exc:
             logger.warning("Tavily search failed: %s", exc)
 
-    # 3. Regional DuckDuckGo fallback (only if neither Serper nor Tavily returned enough matches)
-    if len(snippets) < 3 or (country_label and not settings.SERPER_API_KEY):
+    # 3. Regional DuckDuckGo fallback (only if neither Serper nor SerpApi returned matches)
+    has_google_serp = bool(settings.SERPER_API_KEY or settings.resolved_serpapi_key)
+    if len(snippets) < 3 or (country_label and not has_google_serp):
         reg_queries = [f'"{company}"{country_suffix}']
         if profile["registry_hint"]:
             reg_queries.append(f'"{company}" ({profile["registry_hint"]})')
