@@ -37,6 +37,7 @@ class Settings(BaseSettings):
 
     # Search
     TAVILY_API_KEY: str = ""
+    SERPER_API_KEY: str = ""
 
     # Langfuse
     LANGFUSE_PUBLIC_KEY: str = ""

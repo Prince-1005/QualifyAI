@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+import logging
 from urllib.parse import quote_plus, urljoin, urlparse
 
 import feedparser
@@ -10,85 +11,111 @@ from langchain_tavily import TavilySearch
 from app.core.config import get_settings
 from app.guardrails.validators import is_safe_public_url
 
+logger = logging.getLogger(__name__)
 MAX_PAGE_CHARS = 5500
 
-COUNTRY_PROFILES: dict[str, dict[str, str]] = {
+COUNTRY_PROFILES: dict[str, dict] = {
     "india": {
         "label": "India",
         "ddg_region": "in-en",
+        "serper_gl": "in",
         "news_hl": "en-IN",
         "news_gl": "IN",
         "news_ceid": "IN:en",
         "registry_hint": "zaubacorp OR thecompanycheck OR tofler OR tracxn OR indiamart",
+        "registry_domains": [
+            "thecompanycheck.com",
+            "zaubacorp.com",
+            "tofler.in",
+            "tracxn.com",
+            "falconebiz.com",
+            "indiamart.com",
+        ],
     },
     "united states": {
         "label": "United States",
         "ddg_region": "us-en",
+        "serper_gl": "us",
         "news_hl": "en-US",
         "news_gl": "US",
         "news_ceid": "US:en",
         "registry_hint": "sec.gov OR crunchbase OR linkedin",
+        "registry_domains": ["sec.gov", "crunchbase.com", "linkedin.com"],
     },
     "united kingdom": {
         "label": "United Kingdom",
         "ddg_region": "uk-en",
+        "serper_gl": "gb",
         "news_hl": "en-GB",
         "news_gl": "GB",
         "news_ceid": "GB:en",
         "registry_hint": "companieshouse.gov.uk OR endole",
+        "registry_domains": ["find-and-update.company-information.service.gov.uk", "endole.co.uk"],
     },
     "canada": {
         "label": "Canada",
         "ddg_region": "ca-en",
+        "serper_gl": "ca",
         "news_hl": "en-CA",
         "news_gl": "CA",
         "news_ceid": "CA:en",
         "registry_hint": "ised-isde.canada.ca OR opencorporates",
+        "registry_domains": [],
     },
     "australia": {
         "label": "Australia",
         "ddg_region": "au-en",
+        "serper_gl": "au",
         "news_hl": "en-AU",
         "news_gl": "AU",
         "news_ceid": "AU:en",
         "registry_hint": "abr.business.gov.au OR asic.gov.au",
+        "registry_domains": [],
     },
     "germany": {
         "label": "Germany",
         "ddg_region": "de-de",
+        "serper_gl": "de",
         "news_hl": "de",
         "news_gl": "DE",
         "news_ceid": "DE:de",
         "registry_hint": "unternehmensregister OR northdata",
+        "registry_domains": [],
     },
     "france": {
         "label": "France",
         "ddg_region": "fr-fr",
+        "serper_gl": "fr",
         "news_hl": "fr",
         "news_gl": "FR",
         "news_ceid": "FR:fr",
         "registry_hint": "pappers.fr OR societe.com",
+        "registry_domains": [],
     },
     "singapore": {
         "label": "Singapore",
         "ddg_region": "sg-en",
+        "serper_gl": "sg",
         "news_hl": "en-SG",
         "news_gl": "SG",
         "news_ceid": "SG:en",
         "registry_hint": "acra OR recordowl OR sgpbusiness",
+        "registry_domains": [],
     },
     "united arab emirates": {
         "label": "United Arab Emirates",
         "ddg_region": "xa-en",
+        "serper_gl": "ae",
         "news_hl": "en-AE",
         "news_gl": "AE",
         "news_ceid": "AE:en",
         "registry_hint": "zawya OR linkedin",
+        "registry_domains": [],
     },
 }
 
 
-def detect_country(company: str, explicit_country: str = "") -> dict[str, str]:
+def detect_country(company: str, explicit_country: str = "") -> dict:
     """Resolve target country from explicit input or corporate legal suffix."""
     cleaned = explicit_country.strip().lower()
     if cleaned:
@@ -97,10 +124,12 @@ def detect_country(company: str, explicit_country: str = "") -> dict[str, str]:
         return {
             "label": explicit_country.strip(),
             "ddg_region": "wt-wt",
+            "serper_gl": "us",
             "news_hl": "en-US",
             "news_gl": "US",
             "news_ceid": "US:en",
             "registry_hint": "",
+            "registry_domains": [],
         }
 
     low = company.lower()
@@ -123,10 +152,12 @@ def detect_country(company: str, explicit_country: str = "") -> dict[str, str]:
     return {
         "label": "",
         "ddg_region": "wt-wt",
+        "serper_gl": "us",
         "news_hl": "en-US",
         "news_gl": "US",
         "news_ceid": "US:en",
         "registry_hint": "",
+        "registry_domains": [],
     }
 
 
@@ -135,13 +166,46 @@ class SearchSnippet:
     title: str
     url: str
     content: str
-    source_type: str  # "tavily" | "ddg" | "news_rss" | "official_scrape"
+    source_type: str  # "serper" | "tavily" | "ddg" | "news_rss" | "official_scrape"
+
+
+async def _serper_search(
+    queries: list[str], api_key: str, gl: str = "us", num: int = 5
+) -> list[SearchSnippet]:
+    """Official Google SERP API (serper.dev) — never blocked on cloud datacenter IPs."""
+    results: list[SearchSnippet] = []
+    headers = {"X-API-KEY": api_key, "Content-Type": "application/json"}
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        for q in queries:
+            try:
+                resp = await client.post(
+                    "https://google.serper.dev/search",
+                    headers=headers,
+                    json={"q": q, "gl": gl, "num": num},
+                )
+                if resp.status_code != 200:
+                    logger.warning("Serper returned HTTP %s for %s", resp.status_code, q)
+                    continue
+                for item in resp.json().get("organic", []):
+                    url = item.get("link", "")
+                    if url:
+                        results.append(
+                            SearchSnippet(
+                                title=item.get("title", ""),
+                                url=url,
+                                content=item.get("snippet", "")[:1500],
+                                source_type="serper",
+                            )
+                        )
+            except Exception as exc:
+                logger.warning("Serper search failed for %s: %s", q, exc)
+    return results
 
 
 async def search_company_web(
     company: str, country: str = ""
 ) -> list[SearchSnippet]:
-    """Run country-aware web searches (Tavily + regional DDG) + Google News RSS."""
+    """Run country-aware web searches (Serper + Tavily + regional DDG fallback) + Google News RSS."""
     settings = get_settings()
     profile = detect_country(company, country)
     country_label = profile["label"]
@@ -153,18 +217,46 @@ async def search_company_web(
         f'"{company}"{country_suffix} headquarters directors size competitors',
     ]
 
-    # When a country/registry context is known (e.g., Indian Private Limited),
-    # run regional exact-quote DDG search FIRST so local registry & .in pages
-    # are prioritized ahead of foreign global matches.
-    if country_label:
-        reg_queries = [f'"{company}"']
+    # 1. Official Google SERP via Serper.dev (best for local/country-specific entities on Render)
+    if settings.SERPER_API_KEY:
+        serper_queries = [f'"{company}"{country_suffix}']
         if profile["registry_hint"]:
-            reg_queries.append(f'"{company}" ({profile["registry_hint"]})')
+            serper_queries.append(f'"{company}" ({profile["registry_hint"]})')
         snippets.extend(
-            _ddg_search(reg_queries, region=profile["ddg_region"], max_results=5)
+            await _serper_search(
+                serper_queries,
+                api_key=settings.SERPER_API_KEY,
+                gl=profile["serper_gl"],
+                num=5,
+            )
         )
 
+    # 2. Official Tavily API (with include_domains targeting regional corporate registries)
     if settings.TAVILY_API_KEY:
+        reg_domains = profile.get("registry_domains") or []
+        if country_label and reg_domains:
+            try:
+                tavily_reg = TavilySearch(
+                    max_results=4,
+                    tavily_api_key=settings.TAVILY_API_KEY,
+                    include_domains=reg_domains,
+                )
+                res = await tavily_reg.ainvoke({"query": f'"{company}"'})
+                items = res.get("results", []) if isinstance(res, dict) else []
+                for item in items:
+                    url = item.get("url", "")
+                    if url:
+                        snippets.append(
+                            SearchSnippet(
+                                title=item.get("title", ""),
+                                url=url,
+                                content=item.get("content", "")[:1500],
+                                source_type="tavily",
+                            )
+                        )
+            except Exception as exc:
+                logger.warning("Tavily registry search failed: %s", exc)
+
         try:
             tavily = TavilySearch(
                 max_results=4,
@@ -184,10 +276,17 @@ async def search_company_web(
                                 source_type="tavily",
                             )
                         )
-        except Exception:
-            snippets.extend(_ddg_search(queries, region=profile["ddg_region"]))
-    else:
-        snippets.extend(_ddg_search(queries, region=profile["ddg_region"]))
+        except Exception as exc:
+            logger.warning("Tavily search failed: %s", exc)
+
+    # 3. Regional DuckDuckGo fallback (only if neither Serper nor Tavily returned enough matches)
+    if len(snippets) < 3 or (country_label and not settings.SERPER_API_KEY):
+        reg_queries = [f'"{company}"{country_suffix}']
+        if profile["registry_hint"]:
+            reg_queries.append(f'"{company}" ({profile["registry_hint"]})')
+        snippets.extend(
+            _ddg_search(reg_queries, region=profile["ddg_region"], max_results=5)
+        )
 
     # Deduplicate snippets by normalized URL
     seen_urls: set[str] = set()
@@ -198,7 +297,7 @@ async def search_company_web(
             seen_urls.add(norm)
             deduped.append(s)
 
-    # Add genuine recent news from Google News RSS (0 API credits)
+    # 4. Genuine recent news from Google News RSS (0 API credits)
     deduped.extend(await _fetch_google_news_rss(company, profile=profile))
     return deduped
 
@@ -221,13 +320,13 @@ def _ddg_search(
                                 source_type="ddg",
                             )
                         )
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("DuckDuckGo search failed (region=%s): %s", region, exc)
     return results
 
 
 async def _fetch_google_news_rss(
-    company: str, profile: dict[str, str] | None = None, limit: int = 4
+    company: str, profile: dict | None = None, limit: int = 4
 ) -> list[SearchSnippet]:
     prof = profile or COUNTRY_PROFILES["united states"]
     q = f'"{company}" {prof["label"]}'.strip()
@@ -282,6 +381,8 @@ def select_candidate_urls(snippets: list[SearchSnippet], max_urls: int = 4) -> l
             return 0
         low = s.url.lower()
         score = 2
+        if s.source_type == "serper":
+            score += 2
         if any(k in low for k in priority_keywords):
             score += 3
         if "linkedin.com" in low or "wikipedia.org" in low:
