@@ -50,7 +50,7 @@ _langfuse_client = None
 
 
 def _get_langfuse_client():
-    """Lazily initialize the Langfuse v5 client from application settings."""
+    """Lazily initialize the Langfuse v5 client from application settings, auto-detecting EU/US region if needed."""
     global _langfuse_client
     settings = get_settings()
     if not (settings.LANGFUSE_PUBLIC_KEY and settings.LANGFUSE_SECRET_KEY):
@@ -58,12 +58,24 @@ def _get_langfuse_client():
     if _langfuse_client is None:
         from langfuse import Langfuse
 
-        _langfuse_client = Langfuse(
-            public_key=settings.LANGFUSE_PUBLIC_KEY,
-            secret_key=settings.LANGFUSE_SECRET_KEY,
-            base_url=settings.LANGFUSE_HOST,
-            environment=settings.ENVIRONMENT,
-        )
+        candidates = [settings.LANGFUSE_HOST]
+        if settings.LANGFUSE_HOST.rstrip("/") == "https://cloud.langfuse.com":
+            candidates.append("https://us.cloud.langfuse.com")
+
+        for host in candidates:
+            try:
+                client = Langfuse(
+                    public_key=settings.LANGFUSE_PUBLIC_KEY,
+                    secret_key=settings.LANGFUSE_SECRET_KEY,
+                    base_url=host,
+                    environment=settings.ENVIRONMENT,
+                )
+                if client.auth_check():
+                    _langfuse_client = client
+                    logger.info("Langfuse connected to %s", host)
+                    break
+            except Exception as exc:
+                logger.warning("Langfuse auth_check failed for %s: %s", host, exc)
     return _langfuse_client
 
 
