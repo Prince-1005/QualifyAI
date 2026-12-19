@@ -72,20 +72,24 @@ async def research_single_company(
         brief, _ = await run_company_research(
             company, country=country, user_id=user_id, channel=channel
         )
-        expires_at = now + timedelta(hours=settings.CACHE_TTL_HOURS)
-        await db.company_cache.update_one(
-            {"domain": domain_key},
-            {
-                "$set": {
-                    "domain": domain_key,
-                    "company_name": brief.company_name,
-                    "brief_data": brief.model_dump(mode="json"),
-                    "updated_at": now,
-                    "expires_at": expires_at,
-                }
-            },
-            upsert=True,
-        )
+        if (
+            brief.classification.category != "Not found"
+            or brief.summary.value != "Not found"
+        ):
+            expires_at = now + timedelta(hours=settings.CACHE_TTL_HOURS)
+            await db.company_cache.update_one(
+                {"domain": domain_key},
+                {
+                    "$set": {
+                        "domain": domain_key,
+                        "company_name": brief.company_name,
+                        "brief_data": brief.model_dump(mode="json"),
+                        "updated_at": now,
+                        "expires_at": expires_at,
+                    }
+                },
+                upsert=True,
+            )
 
     record_doc = {
         "user_id": user_id,
@@ -168,20 +172,24 @@ async def research_single_company_stream(
         if brief is None:
             raise RuntimeError(f"Failed to generate brief for {company}")
 
-        expires_at = now + timedelta(hours=settings.CACHE_TTL_HOURS)
-        await db.company_cache.update_one(
-            {"domain": domain_key},
-            {
-                "$set": {
-                    "domain": domain_key,
-                    "company_name": brief.company_name,
-                    "brief_data": brief.model_dump(mode="json"),
-                    "updated_at": now,
-                    "expires_at": expires_at,
-                }
-            },
-            upsert=True,
-        )
+        if (
+            brief.classification.category != "Not found"
+            or brief.summary.value != "Not found"
+        ):
+            expires_at = now + timedelta(hours=settings.CACHE_TTL_HOURS)
+            await db.company_cache.update_one(
+                {"domain": domain_key},
+                {
+                    "$set": {
+                        "domain": domain_key,
+                        "company_name": brief.company_name,
+                        "brief_data": brief.model_dump(mode="json"),
+                        "updated_at": now,
+                        "expires_at": expires_at,
+                    }
+                },
+                upsert=True,
+            )
 
     yield {
         "step": "save",
