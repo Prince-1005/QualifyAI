@@ -293,8 +293,8 @@ async def search_company_web(
 
     country_suffix = f" {country_label}" if country_label else ""
     queries = [
-        f'"{company}"{country_suffix} official website products services',
-        f'"{company}"{country_suffix} headquarters directors size competitors',
+        f'"{company}"{country_suffix} official website products services GSTIN',
+        f'"{company}"{country_suffix} headquarters directors HR contact email',
     ]
 
     # 1. Official Google SERP via Serper.dev or SerpApi.com (never blocked on Render)
@@ -463,6 +463,8 @@ def select_candidate_urls(snippets: list[SearchSnippet], max_urls: int = 4) -> l
     priority_keywords = (
         "pricing",
         "about",
+        "contact",
+        "careers",
         "team",
         "leadership",
         "solutions",
@@ -503,7 +505,7 @@ def select_candidate_urls(snippets: list[SearchSnippet], max_urls: int = 4) -> l
                 and "thecompanycheck.com" not in root
             ):
                 base = f"{parsed.scheme}://{parsed.netloc}"
-                for sub in ("/pricing", "/about"):
+                for sub in ("/pricing", "/about", "/contact"):
                     candidate = urljoin(base, sub)
                     if candidate not in urls and len(urls) < max_urls:
                         urls.append(candidate)

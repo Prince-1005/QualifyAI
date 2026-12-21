@@ -6,6 +6,19 @@ export interface EvidenceField {
   confidence: ConfidenceLevel;
 }
 
+export interface DescribedEvidenceField extends EvidenceField {
+  description?: string;
+}
+
+export interface RepresentativeContact {
+  name: string;
+  designation: string;
+  mobile_number: string;
+  email_id: string;
+  source_url: string;
+  confidence: ConfidenceLevel;
+}
+
 export interface DecisionMaker {
   name: string;
   role: string;
@@ -30,14 +43,20 @@ export interface CompanyBrief {
   };
   summary: EvidenceField;
   company_size: EvidenceField;
+  gst_number?: EvidenceField;
+  industry_sector?: DescribedEvidenceField;
+  industry_category?: DescribedEvidenceField;
+  industry_type?: DescribedEvidenceField;
   locations: EvidenceField[];
   recent_news: EvidenceField[];
   competitors: CompetitorInfo[];
   decision_makers: DecisionMaker[];
+  representatives_hr?: RepresentativeContact[];
   meeting_prep: {
     discovery_questions: string[];
     likely_objections: { objection: string; suggested_response: string }[];
   };
+  interview_questions?: string[];
   citation_audit_passed: boolean;
   generated_at: string;
 }

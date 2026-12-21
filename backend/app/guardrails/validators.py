@@ -163,6 +163,10 @@ def verify_citations(
 
     _audit_evidence(brief.summary, "summary")
     _audit_evidence(brief.company_size, "company_size")
+    _audit_evidence(brief.gst_number, "gst_number")
+    _audit_evidence(brief.industry_sector, "industry_sector")
+    _audit_evidence(brief.industry_category, "industry_category")
+    _audit_evidence(brief.industry_type, "industry_type")
 
     for idx, ev in enumerate(brief.classification.evidence):
         _audit_evidence(ev, f"classification.evidence[{idx}]")
@@ -189,6 +193,18 @@ def verify_citations(
             dm.confidence = "Inferred"
         valid_dms.append(dm)
     brief.decision_makers = valid_dms
+
+    valid_reps = []
+    for idx, rep in enumerate(brief.representatives_hr):
+        if rep.source_url and not _check_url(rep.source_url):
+            violations.append(
+                f"representatives_hr[{idx}]: unverified URL {rep.source_url}"
+            )
+            continue
+        if not rep.source_url and rep.confidence == "Verified":
+            rep.confidence = "Inferred"
+        valid_reps.append(rep)
+    brief.representatives_hr = valid_reps
 
     brief.citation_audit_passed = len(violations) == 0
     return brief, violations

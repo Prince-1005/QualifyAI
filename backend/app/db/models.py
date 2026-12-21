@@ -21,6 +21,26 @@ class EvidenceField(BaseModel):
     )
 
 
+class DescribedEvidenceField(EvidenceField):
+    """Evidence field paired with a brief 1-sentence explanation."""
+
+    description: str = Field(
+        default="",
+        description="Concise 1-sentence explanation of this sector, category, or type.",
+    )
+
+
+class RepresentativeContact(BaseModel):
+    """Publicly listed company representative or HR contact."""
+
+    name: str = "Not found"
+    designation: str = "Not found"
+    mobile_number: str = "Not found"
+    email_id: str = "Not found"
+    source_url: str = ""
+    confidence: ConfidenceLevel = "Not found"
+
+
 class ClassificationResult(BaseModel):
     category: ClassificationType = "Not found"
     rationale: str = Field(
@@ -62,11 +82,25 @@ class CompanyBrief(BaseModel):
     classification: ClassificationResult
     summary: EvidenceField
     company_size: EvidenceField
+    gst_number: EvidenceField = Field(
+        default_factory=lambda: EvidenceField(value="Not found")
+    )
+    industry_sector: DescribedEvidenceField = Field(
+        default_factory=lambda: DescribedEvidenceField(value="Not found")
+    )
+    industry_category: DescribedEvidenceField = Field(
+        default_factory=lambda: DescribedEvidenceField(value="Not found")
+    )
+    industry_type: DescribedEvidenceField = Field(
+        default_factory=lambda: DescribedEvidenceField(value="Not found")
+    )
     locations: list[EvidenceField] = Field(default_factory=list)
     recent_news: list[EvidenceField] = Field(default_factory=list)
     competitors: list[CompetitorInfo] = Field(default_factory=list)
     decision_makers: list[DecisionMaker] = Field(default_factory=list)
+    representatives_hr: list[RepresentativeContact] = Field(default_factory=list)
     meeting_prep: MeetingPrep
+    interview_questions: list[str] = Field(default_factory=list, max_length=5)
     citation_audit_passed: bool = True
     generated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 

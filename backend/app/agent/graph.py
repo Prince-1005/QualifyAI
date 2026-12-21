@@ -16,6 +16,12 @@ from app.agent.tools import (
 )
 from app.core.config import get_settings
 from app.db.models import CompanyBrief
+from app.db.taxonomies import (
+    INDUSTRY_CATEGORIES,
+    INDUSTRY_SECTORS,
+    INDUSTRY_TYPES,
+    enrich_taxonomy_descriptions,
+)
 from app.guardrails.validators import normalize_domain_key, verify_citations
 
 logger = logging.getLogger(__name__)
@@ -45,8 +51,19 @@ STRICT RULES (Entity Disambiguation, Hallucination & Citation Guard):
 5. For `classification`: you MUST clearly determine whether the company is `B2B`, `B2C`, `Both`, or `Not found`.
    - Provide a crisp 1-2 sentence `rationale` explicitly explaining *why* it is B2B, B2C, or Both.
    - Provide at least 2 concrete `evidence` items (when available in sources) covering pricing model (e.g., per-seat/enterprise contracts vs. consumer subscriptions), product/solutions pages, target customer segments, or named client types, each with its exact `source_url` and `confidence`.
-6. For `meeting_prep`: write 3 tailored discovery questions and 2 likely sales objections with suggested responses grounded in their business model (or note if company details were not found).
-"""
+6. For `gst_number`: extract the official 15-character Indian GSTIN (or verified tax registration ID) ONLY if explicitly present in retrieved sources; otherwise set value="Not found", source_url="", confidence="Not found".
+7. For `industry_sector`, `industry_category`, and `industry_type`:
+   - `industry_sector`: pick the closest match from [{sectors_list}] (or a concise custom sector name if none fit) + a 1-sentence `description`.
+   - `industry_category`: pick from [{categories_list}] (or a concise scale/category) + a 1-sentence `description`.
+   - `industry_type`: pick from [{types_list}] (or a concise legal/ownership type) + a 1-sentence `description`.
+8. For `representatives_hr`: extract publicly listed HR, recruiter, or official company representative contacts (`name`, `designation`, `mobile_number`, `email_id`, `source_url`, `confidence`). NEVER invent phone numbers or emails; set any missing sub-field to "Not found".
+9. For `meeting_prep`: write 3 tailored discovery questions and 2 likely sales objections with suggested responses grounded in their business model.
+10. For `interview_questions`: write 5 thoughtful questions a candidate can ask the interviewer about this specific company (covering its business model, sector trends, scale/growth, or role impact).
+""".format(
+    sectors_list=", ".join(INDUSTRY_SECTORS.keys()),
+    categories_list=", ".join(INDUSTRY_CATEGORIES.keys()),
+    types_list=", ".join(INDUSTRY_TYPES.keys()),
+)
 
 
 _langfuse_client = None
@@ -222,6 +239,7 @@ async def verify_node(state: ResearchState) -> dict:
     if brief is None:
         return {"violations": ["Empty brief"]}
     audited_brief, violations = verify_citations(brief, state["collected_urls"])
+    audited_brief = enrich_taxonomy_descriptions(audited_brief)
     return {"brief": audited_brief, "violations": violations}
 
 

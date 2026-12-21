@@ -67,6 +67,28 @@ def brief_to_csv_bytes(brief: CompanyBrief) -> bytes:
             brief.company_size.source_url,
         ]
     )
+    writer.writerow(
+        [
+            "02 Profile",
+            "GST Number",
+            brief.gst_number.value,
+            brief.gst_number.confidence,
+            brief.gst_number.source_url,
+        ]
+    )
+    for label, field in (
+        ("Industry Sector", brief.industry_sector),
+        ("Industry Category", brief.industry_category),
+        ("Industry Type", brief.industry_type),
+    ):
+        val = (
+            f"{field.value} — {field.description}"
+            if field.description
+            else field.value
+        )
+        writer.writerow(
+            ["02 Profile", label, val, field.confidence, field.source_url]
+        )
     for loc in brief.locations:
         writer.writerow(
             ["02 Profile", "Location", loc.value, loc.confidence, loc.source_url]
@@ -95,19 +117,33 @@ def brief_to_csv_bytes(brief: CompanyBrief) -> bytes:
                 dm.source_url,
             ]
         )
+    for rep in brief.representatives_hr:
+        writer.writerow(
+            [
+                "06 Representatives / HR",
+                f"{rep.name} ({rep.designation})",
+                f"Mobile: {rep.mobile_number} | Email: {rep.email_id}",
+                rep.confidence,
+                rep.source_url,
+            ]
+        )
     for idx, q in enumerate(brief.meeting_prep.discovery_questions, start=1):
         writer.writerow(
-            ["06 Meeting Prep", f"Discovery Question {idx}", q, "Inferred", ""]
+            ["07 Meeting Prep", f"Discovery Question {idx}", q, "Inferred", ""]
         )
     for idx, obj in enumerate(brief.meeting_prep.likely_objections, start=1):
         writer.writerow(
             [
-                "06 Meeting Prep",
+                "07 Meeting Prep",
                 f"Objection {idx}",
                 f"{obj.objection} -> {obj.suggested_response}",
                 "Inferred",
                 "",
             ]
+        )
+    for idx, iq in enumerate(brief.interview_questions, start=1):
+        writer.writerow(
+            ["08 Interview Questions", f"Question {idx}", iq, "Inferred", ""]
         )
     return buf.getvalue().encode("utf-8")
 
@@ -360,6 +396,28 @@ def brief_to_pdf_bytes(brief: CompanyBrief) -> bytes:
             Paragraph(_conf_tag(brief.company_size.confidence), body_style),
             _src_para(brief.company_size.source_url),
         ],
+        [
+            _p("GST Number", bold_style),
+            _p(brief.gst_number.value, body_style),
+            Paragraph(_conf_tag(brief.gst_number.confidence), body_style),
+            _src_para(brief.gst_number.source_url),
+        ],
+        *[
+            [
+                _p(lbl, bold_style),
+                _p(
+                    f"{fld.value}: {fld.description}" if fld.description else fld.value,
+                    body_style,
+                ),
+                Paragraph(_conf_tag(fld.confidence), body_style),
+                _src_para(fld.source_url),
+            ]
+            for lbl, fld in (
+                ("Industry Sector", brief.industry_sector),
+                ("Industry Category", brief.industry_category),
+                ("Industry Type", brief.industry_type),
+            )
+        ],
     ]
     if brief.locations:
         for loc in brief.locations:
@@ -534,8 +592,59 @@ def brief_to_pdf_bytes(brief: CompanyBrief) -> bytes:
             )
         )
 
-    # 06 / Tailored Meeting Prep
-    story.append(_p("06 / TAILORED MEETING PREPARATION", section_style))
+    # 06 / Representative & HR Contacts
+    story.append(_p("06 / REPRESENTATIVE & HR CONTACTS", section_style))
+    if brief.representatives_hr:
+        rep_rows = [
+            [
+                _p("Name / Designation", meta_label_style),
+                _p("Mobile / Email", meta_label_style),
+                _p("Confidence", meta_label_style),
+                _p("Source URL", meta_label_style),
+            ]
+        ]
+        for rep in brief.representatives_hr:
+            rep_rows.append(
+                [
+                    _p(f"{rep.name} ({rep.designation})", bold_style),
+                    _p(
+                        f"Mobile: {rep.mobile_number}\nEmail: {rep.email_id}",
+                        body_style,
+                    ),
+                    Paragraph(_conf_tag(rep.confidence), body_style),
+                    _src_para(rep.source_url),
+                ]
+            )
+        rep_table = Table(
+            rep_rows,
+            colWidths=[1.75 * inch, 2.20 * inch, 0.95 * inch, 2.30 * inch],
+            repeatRows=1,
+        )
+        rep_table.setStyle(
+            TableStyle(
+                [
+                    ("BACKGROUND", (0, 0), (-1, 0), PAPER),
+                    ("BOX", (0, 0), (-1, -1), 0.75, INK),
+                    ("INNERGRID", (0, 0), (-1, -1), 0.4, RULE_LIGHT),
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                    ("TOPPADDING", (0, 0), (-1, -1), 5),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+                ]
+            )
+        )
+        story.append(rep_table)
+    else:
+        story.append(
+            _p(
+                "Not found in retrieved sources. Public contact numbers and emails are never invented.",
+                body_style,
+            )
+        )
+
+    # 07 / Tailored Meeting Prep
+    story.append(_p("07 / TAILORED MEETING PREPARATION", section_style))
     if brief.meeting_prep.discovery_questions:
         q_rows = [[_p("#", meta_label_style), _p("Discovery Question", meta_label_style)]]
         for idx, q in enumerate(brief.meeting_prep.discovery_questions, start=1):
@@ -587,6 +696,39 @@ def brief_to_pdf_bytes(brief: CompanyBrief) -> bytes:
             )
         )
         story.append(obj_table)
+
+    # 08 / Interview Questions (for Candidate to Ask Interviewer)
+    story.append(
+        _p("08 / INTERVIEW QUESTIONS TO ASK THE INTERVIEWER", section_style)
+    )
+    if brief.interview_questions:
+        iq_rows = [
+            [_p("#", meta_label_style), _p("Question", meta_label_style)]
+        ]
+        for idx, iq in enumerate(brief.interview_questions, start=1):
+            iq_rows.append([_p(f"0{idx}", bold_style), _p(iq, body_style)])
+        iq_table = Table(
+            iq_rows,
+            colWidths=[0.45 * inch, content_width - 0.45 * inch],
+            repeatRows=1,
+        )
+        iq_table.setStyle(
+            TableStyle(
+                [
+                    ("BACKGROUND", (0, 0), (-1, 0), PAPER),
+                    ("BOX", (0, 0), (-1, -1), 0.75, INK),
+                    ("INNERGRID", (0, 0), (-1, -1), 0.4, RULE_LIGHT),
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                    ("TOPPADDING", (0, 0), (-1, -1), 5),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+                ]
+            )
+        )
+        story.append(iq_table)
+    else:
+        story.append(_p("Not found in retrieved sources.", body_style))
 
     doc.build(story, onFirstPage=_draw_page_chrome, onLaterPages=_draw_page_chrome)
     return buf.getvalue()
